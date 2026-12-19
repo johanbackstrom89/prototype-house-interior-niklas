@@ -100,7 +100,7 @@ renderer.shadowMap.type=THREE.PCFSoftShadowMap;
 renderer.shadowMap.autoUpdate=false;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;
 RectAreaLightUniformsLib.init();
-renderer.xr.enabled=true;renderer.xr.setReferenceSpaceType('local-floor');renderer.xr.setFoveation(.35);
+renderer.xr.enabled=true;renderer.xr.setReferenceSpaceType('local-floor');renderer.xr.setFoveation(.5);
 const ANI=Math.min(8,renderer.capabilities.getMaxAnisotropy());
 
 const scene=new THREE.Scene();
@@ -372,7 +372,7 @@ async function build(prog){
       // sky light through window
       const L=new THREE.RectAreaLight(0xffffff,1,W-.12,h-.12);const face=w.c+sd*(w.wt/2+.01);
       if(w.ax==='x'){L.position.set((w.a0+w.a1)/2,ym,face);L.lookAt((w.a0+w.a1)/2,ym-.4,face+sd*2)}else{L.position.set(face,ym,(w.a0+w.a1)/2);L.lookAt(face+sd*2,ym-.4,(w.a0+w.a1)/2)}
-      scene.add(L);skyLights.push(L)}}
+      L.userData.room=r.id;scene.add(L);skyLights.push(L)}}
   // ---- doors ----
   function doorLeaf(w,h,mat,p){const g=new THREE.Group();p.add(g);box(w,h,.042,mat,w/2,h/2,0,g);
     for(const[px,py,pw,ph]of[[w/2,h*.73,w*.7,h*.38],[w/2,h*.27,w*.7,h*.38]])for(const z of[.024,-.024]){box(pw,ph,.008,mat,px,py,z,g);box(pw-.08,ph-.08,.012,mat,px,py,z*1.15,g)}
@@ -571,7 +571,7 @@ const loadHDR=f=>hdrCache[f]||(hdrCache[f]=bin('data/'+f+'.txt').then(b=>{const 
 
 let RIG,timeKey=Q.get('time')||'dag',lampsOn=null;
 function applyLamps(){const k=lampsOn==null?TIMES[timeKey].lamps:(lampsOn?1:0);
-  for(const[L,i,a=0]of RIG.lampLights)L.intensity=i*Math.max(k,a);
+  for(const[L,i,a=0]of RIG.lampLights){L.intensity=i*Math.max(k,a);L.visible=L.intensity>0}
   M.shade.emissiveIntensity=k*1.6;M.bulb.emissiveIntensity=k*14;M.opal.emissiveIntensity=Math.max(k,.6)*2.2;
   for(const e of bulbs)e.material.emissiveIntensity=k*16;
   $('lamps').textContent=k>0?'Lampor på':'Lampor av';$('lamps').classList.toggle('on',k>0)}
@@ -583,7 +583,7 @@ async function setTime(key){timeKey=key;const t=TIMES[key];
   const hdr=await loadHDR(t.hdr);scene.background=hdr;scene.backgroundIntensity=t.bg;scene.backgroundBlurriness=0;
   const az=t.az*Math.PI/180,el=t.el*Math.PI/180;const dir=new THREE.Vector3(Math.sin(az)*Math.cos(el),Math.sin(el),Math.cos(az)*Math.cos(el));
   sun.position.copy(sun.target.position).addScaledVector(dir,30);sun.color.set(t.sun);sun.intensity=t.el>0?t.si:0;
-  for(const L of RIG.skyLights){L.color.set(t.sky);L.intensity=t.ri}
+  for(const L of RIG.skyLights){L.color.set(t.sky);L.intensity=t.ri;L.visible=t.ri>.05&&!renderer.xr.isPresenting}if(renderer.xr.isPresenting)assignPool();sun.visible=sun.intensity>0;
   renderer.toneMappingExposure=t.exp;
   applyLamps();await bakeProbes();$('busy').style.display='none';dirty=3}
 
@@ -598,7 +598,7 @@ async function bakeProbes(){renderer.shadowMap.needsUpdate=true;
       cubeCam.position.set((r.x0+r.x1)/2,1.35,(r.z0+r.z1)/2);cubeCam.update(renderer,scene);next[r.id]=pmrem.fromCubemap(cubeRT.texture);await tick()}
     for(const k in probes)probes[k].dispose();probes=next}
   curRoom=null;updateRoomEnv(true)}
-function updateRoomEnv(force){const r=roomAt(P.x,P.z)||ROOMS[3];if(force||r!==curRoom){curRoom=r;scene.environment=probes[r.id].texture;dirty=2}}
+function updateRoomEnv(force){const r=roomAt(P.x,P.z)||ROOMS[3];if(force||r!==curRoom){curRoom=r;scene.environment=probes[r.id].texture;dirty=2;if(renderer.xr.isPresenting)assignPool()}}
 
 // ---------------- models ----------------
 const gltf=new GLTFLoader();
@@ -607,7 +607,7 @@ function loadModel(name){return modelCache[name]||(modelCache[name]=bin('data/'+
 async function place(name,fit,x,y,z,ry=0){const src=await loadModel(name);if(!src)return null;const o=src.clone(true);
   const b=new THREE.Box3().setFromObject(o),s=new THREE.Vector3();b.getSize(s);const k=fit.h?fit.h/s.y:fit.w/Math.max(s.x,s.z);
   o.scale.setScalar(k);const b2=new THREE.Box3().setFromObject(o),c=new THREE.Vector3();b2.getCenter(c);
-  const w=grp(x,y,z,ry);o.position.set(-c.x,-b2.min.y,-c.z);w.add(o);return w}
+  const w=grp(x,y,z,ry);w.userData.model=true;o.position.set(-c.x,-b2.min.y,-c.z);w.add(o);return w}
 
 // ---------------- player & input ----------------
 const P={x:5.9,z:4.3,yaw:0,pitch:-.05};
@@ -663,10 +663,39 @@ if(TOUCH&&innerWidth<600){$('ui').classList.add('min');$('tog').textContent='Vis
 $('hq').classList.toggle('on',HQ);$('hq').onclick=()=>{HQ=!HQ;$('hq').classList.toggle('on',HQ);PR=Math.min(devicePixelRatio,HQ?(TOUCH?2:1.75):1);renderer.setPixelRatio(PR);setupComposer();resize()};
 
 
+
+// ---------------- static batching: merge all built geometry per material ----------------
+function mergeStatic(root){root.updateMatrixWorld(true);const B=new Map(),dead=[];
+  const add=(geo,mat,cast)=>{const k=mat.uuid+(cast?'c':'');if(!B.has(k))B.set(k,{mat,cast,list:[]});B.get(k).list.push(geo)};
+  const clean=g=>{for(const n of Object.keys(g.attributes))if(!['position','normal','uv'].includes(n))g.deleteAttribute(n);
+    if(!g.attributes.uv)g.setAttribute('uv',new THREE.BufferAttribute(new Float32Array(g.attributes.position.count*2),2));if(!g.attributes.normal)g.computeVertexNormals();return g};
+  const walk=o=>{if(o.userData.model)return;for(const c of[...o.children])walk(c);
+    if(!o.isMesh||o.userData.noAO||o.material.transparent&&!Array.isArray(o.material))return;
+    let g=o.geometry.index?o.geometry.toNonIndexed():o.geometry.clone();g.applyMatrix4(o.matrixWorld);
+    if(Array.isArray(o.material)){const src=o.geometry.groups;for(const gr of src){const sub=new THREE.BufferGeometry();
+        for(const n of['position','normal','uv']){const a=g.attributes[n];if(a)sub.setAttribute(n,new THREE.BufferAttribute(a.array.slice(gr.start*a.itemSize,(gr.start+gr.count)*a.itemSize),a.itemSize))}
+        add(clean(sub),o.material[gr.materialIndex],o.castShadow)}}
+    else{g.clearGroups();add(clean(g),o.material,o.castShadow)}dead.push(o)};
+  walk(root);for(const o of dead)o.parent.remove(o);
+  for(const{mat,cast,list}of B.values()){const m=new THREE.Mesh(mergeGeometries(list),mat);m.castShadow=cast;m.receiveShadow=true;m.frustumCulled=false;root.add(m)}}
+
+// glass with transmission forces a second full render of the scene: in VR use clear glass instead
+// in VR: a fixed pool of 4 window lights, fed from the windows nearest you (constant light count = no shader rebuilds)
+const pool=[];
+function assignPool(){if(!pool.length)return;const r=(curRoom||ROOMS[3]).id,near={living:['living','kitchen'],kitchen:['kitchen','living'],bed:['bed','living'],hall:['hall','living'],bath:['bath','kitchen']}[r];
+  const c=RIG.skyLights.filter(L=>near.includes(L.userData.room)).sort((a,b)=>(near.indexOf(a.userData.room)-near.indexOf(b.userData.room))||(a.position.distanceToSquared(_v)-b.position.distanceToSquared(_v))).slice(0,pool.length);
+  pool.forEach((L,i)=>{const w=c[i];if(w&&w.intensity>.05){L.position.copy(w.position);L.quaternion.copy(w.quaternion);L.width=w.width;L.height=w.height;L.color.copy(w.color);L.intensity=w.intensity}else L.intensity=0})}
+function vrPool(on){if(on){if(!pool.length)for(let i=0;i<4;i++){const L=new THREE.RectAreaLight(0xffffff,0,1,1);scene.add(L);pool.push(L)}
+    for(const L of RIG.skyLights)L.visible=false;pool.forEach(L=>L.visible=true);headPose();assignPool()}
+  else{pool.forEach(L=>L.visible=false);for(const L of RIG.skyLights)L.visible=L.intensity>.05}}
+const glassSwap=[];
+function vrGlass(on){if(on){S.traverse(o=>{if(o.isMesh&&o.material&&o.material.transmission>0){const m=o.material.clone();m.transmission=0;m.transparent=true;m.opacity=.22;m.depthWrite=false;glassSwap.push([o,o.material]);o.material=m}})}
+  else{for(const[o,m]of glassSwap)o.material=m;glassSwap.length=0}}
+
 // ---------------- WebXR (Meta Quest) ----------------
 const _v=new THREE.Vector3(),_d=new THREE.Vector3();let snapLatch=false,roomIdx=3,vrHint=null;const btnPrev={};
 function press(src,g,i,fn){const k=src.handedness+i,p=!!g.buttons[i]?.pressed;if(p&&!btnPrev[k])fn();btnPrev[k]=p}
-function headPose(){const c=renderer.xr.getCamera();c.getWorldPosition(_v);c.getWorldDirection(_d);_d.y=0;if(_d.lengthSq()<1e-6)_d.set(0,0,-1);_d.normalize()}
+function headPose(){const e=camera.matrixWorld.elements;_v.set(e[12],e[13],e[14]);_d.set(-e[8],0,-e[10]);if(_d.lengthSq()<1e-6)_d.set(0,0,-1);_d.normalize()}
 function turnRig(a){const ox=rig.position.x-_v.x,oz=rig.position.z-_v.z,c=Math.cos(a),s=Math.sin(a);rig.position.set(_v.x+ox*c+oz*s,0,_v.z-ox*s+oz*c);rig.rotation.y+=a}
 function nextRoom(){headPose();roomIdx=(roomIdx+1)%ROOMS.length;const r=ROOMS[roomIdx],[sx,sz,lx,lz]=r.start;
   const want=Math.atan2(-(lx-sx),-(lz-sz)),have=Math.atan2(-_d.x,-_d.z);turnRig(want-have);headPose();rig.position.x+=sx-_v.x;rig.position.z+=sz-_v.z}
@@ -682,15 +711,15 @@ function makeVRHint(){const c=cv(1024,300),g=c.getContext('2d');g.fillStyle='rgb
   g.fillStyle='#f3eee6';g.font='600 46px Inter,system-ui,sans-serif';g.fillText('Välkommen in',50,85);g.font='34px Inter,system-ui,sans-serif';
   ['Vänster spak: gå  ·  vänster avtryckare: spring','Höger spak: vrid  ·  X: nästa rum','A: tid på dygnet  ·  B: lampor på/av'].forEach((t,i)=>g.fillText(t,50,150+i*52));
   const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;const m=new THREE.Mesh(new THREE.PlaneGeometry(1.0,.293),new THREE.MeshBasicMaterial({map:t,transparent:true,toneMapped:false}));m.position.set(0,1.35,-1.1);return m}
-renderer.xr.addEventListener('sessionstart',()=>{rig.position.set(P.x,0,P.z);rig.rotation.set(0,P.yaw,0);camera.position.set(0,0,0);camera.rotation.set(0,0,0);
-  vrHint=makeVRHint();rig.add(vrHint);setTimeout(()=>{if(vrHint){rig.remove(vrHint);vrHint=null}},14000)});
-renderer.xr.addEventListener('sessionend',()=>{if(vrHint){rig.remove(vrHint);vrHint=null}P.yaw=rig.rotation.y;P.pitch=0;resize();dirty=3});
+renderer.xr.addEventListener('sessionstart',()=>{vrGlass(true);rig.position.set(P.x,0,P.z);rig.rotation.set(0,P.yaw,0);camera.position.set(0,0,0);camera.rotation.set(0,0,0);
+  vrHint=makeVRHint();rig.add(vrHint);rig.updateMatrixWorld(true);camera.updateMatrixWorld(true);vrPool(true);setTimeout(()=>{if(vrHint){rig.remove(vrHint);vrHint=null}},14000)});
+renderer.xr.addEventListener('sessionend',()=>{vrGlass(false);vrPool(false);if(vrHint){rig.remove(vrHint);vrHint=null}P.yaw=rig.rotation.y;P.pitch=0;resize();dirty=3});
 const vrMsg=t=>{const m=$('vrmsg');m.hidden=false;m.textContent=t};
 $('vr').onclick=async()=>{try{
     if(!navigator.xr)throw Error('nox');
     const ok=await navigator.xr.isSessionSupported('immersive-vr').catch(()=>false);if(!ok)throw Error('nosup');
     const s=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor','bounded-floor','layers']});await renderer.xr.setSession(s);$('vrmsg').hidden=true;
-  }catch(e){vrMsg(e.message==='nox'||e.message==='nosup'?'Ingen VR hittades. Öppna sidan i webbläsaren i din Meta Quest. Visas den inuti Claude kan VR vara spärrat, använd då den fristående versionen.':'VR kunde inte startas här, troligen för att sidan visas inbäddad. Använd den fristående versionen i Quest-webbläsaren.')}};
+  }catch(e){console.error('VR',e&&e.stack||e);vrMsg(e.message==='nox'||e.message==='nosup'?'Ingen VR hittades. Öppna sidan i webbläsaren i din Meta Quest. Visas den inuti Claude kan VR vara spärrat, använd då den fristående versionen.':'VR kunde inte startas här, troligen för att sidan visas inbäddad. Använd den fristående versionen i Quest-webbläsaren.')}};
 
 // ---------------- boot ----------------
 let last=performance.now(),bob=0;
@@ -725,12 +754,13 @@ function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;
   for(const z of[.48,3.02]){const L=new THREE.PointLight(0xffc47e,0,0,2);L.position.set(.4,.9,z);scene.add(L);RIG.lampLights.push([L,2.2])}
   // emissive bulbs inside models
   S.traverse(o=>{if(o.isMesh&&o.material&&o.material.emissive&&o.material.emissiveIntensity>0&&!Object.values(M).includes(o.material)){o.material=o.material.clone();bulbs.push(o)}});
+  mergeStatic(S);
   setLoad(.92,'Beräknar ljus …');
   scene.updateMatrixWorld(true);
   setupComposer();resize();
   await setTime(timeKey);
   setLoad(1);$('load').classList.add('done');
-  window.__api={P,setTime,look,mark:()=>dirty=2};renderer.setAnimationLoop(frame);window.__ready=performance.now()-t0;
+  window.__api={P,setTime,look,mark:()=>dirty=2,cam:camera,rig,renderer,scene,xr:()=>renderer.xr.isPresenting};window.__info=()=>{renderer.info.autoReset=false;renderer.info.reset();renderer.render(scene,camera);const i=renderer.info.render;let m=0,l=0;scene.traverse(o=>{if(o.isMesh)m++;if(o.isLight&&o.visible)l++});renderer.info.autoReset=true;return{calls:i.calls,tris:i.triangles,meshes:m,lights:l,programs:renderer.info.programs.length}};renderer.setAnimationLoop(frame);window.__ready=performance.now()-t0;
 }catch(err){$('lt').textContent='Något gick fel: '+err.message;console.error(err);window.__err=String(err.stack||err)}})();
 </script>
 </body>
