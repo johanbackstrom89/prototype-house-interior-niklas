@@ -104,7 +104,7 @@ renderer.xr.enabled=true;renderer.xr.setReferenceSpaceType('local-floor');render
 const ANI=Math.min(8,renderer.capabilities.getMaxAnisotropy());
 
 const scene=new THREE.Scene();
-const camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,.05,120);
+const camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,.1,60);
 camera.rotation.order='YXZ';
 const rig=new THREE.Group();scene.add(rig);rig.add(camera);
 
@@ -598,7 +598,7 @@ async function bakeProbes(){renderer.shadowMap.needsUpdate=true;
       cubeCam.position.set((r.x0+r.x1)/2,1.35,(r.z0+r.z1)/2);cubeCam.update(renderer,scene);next[r.id]=pmrem.fromCubemap(cubeRT.texture);await tick()}
     for(const k in probes)probes[k].dispose();probes=next}
   curRoom=null;updateRoomEnv(true)}
-function updateRoomEnv(force){const r=roomAt(P.x,P.z)||ROOMS[3];if(force||r!==curRoom){curRoom=r;scene.environment=probes[r.id].texture;dirty=2;if(renderer.xr.isPresenting)assignPool()}}
+function updateRoomEnv(force){const r=roomAt(P.x,P.z)||ROOMS[3];if(force||r!==curRoom){curRoom=r;scene.environment=probes[r.id].texture;orderRooms(r.id);dirty=2;if(renderer.xr.isPresenting)assignPool()}}
 
 // ---------------- models ----------------
 const gltf=new GLTFLoader();
@@ -665,21 +665,28 @@ $('hq').classList.toggle('on',HQ);$('hq').onclick=()=>{HQ=!HQ;$('hq').classList.
 
 
 // ---------------- static batching: merge all built geometry per material ----------------
-function mergeStatic(root){root.updateMatrixWorld(true);const B=new Map(),dead=[];
-  const add=(geo,mat,cast)=>{const k=mat.uuid+(cast?'c':'');if(!B.has(k))B.set(k,{mat,cast,list:[]});B.get(k).list.push(geo)};
+function mergeStatic(root){root.updateMatrixWorld(true);const B=new Map(),dead=[],models=[];
+  const add=(room,geo,mat,cast)=>{const k=room+'|'+mat.uuid+(cast?'c':'');if(!B.has(k))B.set(k,{room,mat,cast,list:[]});B.get(k).list.push(geo)};
   const clean=g=>{for(const n of Object.keys(g.attributes))if(!['position','normal','uv'].includes(n))g.deleteAttribute(n);
     if(!g.attributes.uv)g.setAttribute('uv',new THREE.BufferAttribute(new Float32Array(g.attributes.position.count*2),2));if(!g.attributes.normal)g.computeVertexNormals();return g};
-  const walk=o=>{if(o.userData.model)return;for(const c of[...o.children])walk(c);
+  const bb=new THREE.Box3(),c=new THREE.Vector3();
+  const roomOf=o=>{bb.setFromObject(o);bb.getCenter(c);const r=roomAt(c.x,c.z);return r?r.id:'shell'};
+  const walk=o=>{if(o.userData.model){models.push(o);return}for(const ch of[...o.children])walk(ch);
     if(!o.isMesh||o.userData.noAO||o.material.transparent&&!Array.isArray(o.material))return;
-    let g=o.geometry.index?o.geometry.toNonIndexed():o.geometry.clone();g.applyMatrix4(o.matrixWorld);
-    if(Array.isArray(o.material)){const src=o.geometry.groups;for(const gr of src){const sub=new THREE.BufferGeometry();
+    const room=roomOf(o);let g=o.geometry.index?o.geometry.toNonIndexed():o.geometry.clone();g.applyMatrix4(o.matrixWorld);
+    if(Array.isArray(o.material)){for(const gr of o.geometry.groups){const sub=new THREE.BufferGeometry();
         for(const n of['position','normal','uv']){const a=g.attributes[n];if(a)sub.setAttribute(n,new THREE.BufferAttribute(a.array.slice(gr.start*a.itemSize,(gr.start+gr.count)*a.itemSize),a.itemSize))}
-        add(clean(sub),o.material[gr.materialIndex],o.castShadow)}}
-    else{g.clearGroups();add(clean(g),o.material,o.castShadow)}dead.push(o)};
+        add(room,clean(sub),o.material[gr.materialIndex],o.castShadow)}}
+    else{g.clearGroups();add(room,clean(g),o.material,o.castShadow)}dead.push(o)};
   walk(root);for(const o of dead)o.parent.remove(o);
-  for(const{mat,cast,list}of B.values()){const m=new THREE.Mesh(mergeGeometries(list),mat);m.castShadow=cast;m.receiveShadow=true;m.frustumCulled=false;root.add(m)}}
+  for(const id of[...ROOMS.map(r=>r.id),'shell']){const g=new THREE.Group();g.userData.room=id;root.add(g);roomGroups[id]=g}
+  for(const{room,mat,cast,list}of B.values()){const m=new THREE.Mesh(mergeGeometries(list),mat);m.castShadow=cast;m.receiveShadow=true;roomGroups[room].add(m)}
+  for(const o of models){const r=roomOf(o);roomGroups[r].attach(o)}}
+// draw the room you stand in first, then the walls, then rooms further away: walls hide what is behind them,
+// so the GPU skips shading hidden rooms (early depth test)
+const roomGroups={},NEAR={living:['kitchen','bed','hall'],kitchen:['living'],bed:['living'],hall:['living','bath'],bath:['hall']};
+function orderRooms(id){for(const k in roomGroups){roomGroups[k].renderOrder=k===id?0:k==='shell'?1:NEAR[id]?.includes(k)?2:3}}
 
-// glass with transmission forces a second full render of the scene: in VR use clear glass instead
 // in VR: a fixed pool of 4 window lights, fed from the windows nearest you (constant light count = no shader rebuilds)
 const pool=[];
 function assignPool(){if(!pool.length)return;const r=(curRoom||ROOMS[3]).id,near={living:['living','kitchen'],kitchen:['kitchen','living'],bed:['bed','living'],hall:['hall','living'],bath:['bath','kitchen']}[r];
@@ -711,7 +718,7 @@ function makeVRHint(){const c=cv(1024,300),g=c.getContext('2d');g.fillStyle='rgb
   g.fillStyle='#f3eee6';g.font='600 46px Inter,system-ui,sans-serif';g.fillText('Välkommen in',50,85);g.font='34px Inter,system-ui,sans-serif';
   ['Vänster spak: gå  ·  vänster avtryckare: spring','Höger spak: vrid  ·  X: nästa rum','A: tid på dygnet  ·  B: lampor på/av'].forEach((t,i)=>g.fillText(t,50,150+i*52));
   const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;const m=new THREE.Mesh(new THREE.PlaneGeometry(1.0,.293),new THREE.MeshBasicMaterial({map:t,transparent:true,toneMapped:false}));m.position.set(0,1.35,-1.1);return m}
-renderer.xr.addEventListener('sessionstart',()=>{vrGlass(true);rig.position.set(P.x,0,P.z);rig.rotation.set(0,P.yaw,0);camera.position.set(0,0,0);camera.rotation.set(0,0,0);
+renderer.xr.addEventListener('sessionstart',()=>{vrGlass(true);const ses=renderer.xr.getSession();try{const fr=ses.supportedFrameRates;if(fr&&ses.updateTargetFrameRate){const t=[...fr].includes(72)?72:Math.min(...fr);ses.updateTargetFrameRate(t).catch(()=>{})}}catch(e){}rig.position.set(P.x,0,P.z);rig.rotation.set(0,P.yaw,0);camera.position.set(0,0,0);camera.rotation.set(0,0,0);
   vrHint=makeVRHint();rig.add(vrHint);rig.updateMatrixWorld(true);camera.updateMatrixWorld(true);vrPool(true);setTimeout(()=>{if(vrHint){rig.remove(vrHint);vrHint=null}},14000)});
 renderer.xr.addEventListener('sessionend',()=>{vrGlass(false);vrPool(false);if(vrHint){rig.remove(vrHint);vrHint=null}P.yaw=rig.rotation.y;P.pitch=0;resize();dirty=3});
 const vrMsg=t=>{const m=$('vrmsg');m.hidden=false;m.textContent=t};
