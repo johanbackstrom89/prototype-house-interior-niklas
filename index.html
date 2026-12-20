@@ -55,7 +55,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
     <div class="lbl">Tid på dygnet</div>
     <div class="row" id="times"></div>
     <div class="lbl">Belysning</div>
-    <div class="row"><button id="lamps">Lampor av</button><button id="hq">Hög kvalitet</button></div>
+    <div class="row"><button id="lamps">Lampor av</button><button id="bk">Bakat ljus</button><button id="hq">Hög kvalitet</button></div>
     <div class="lbl">Virtual reality</div>
     <div class="row"><button id="vr">Öppna i VR</button></div>
     <div id="vrmsg" hidden></div>
@@ -339,13 +339,14 @@ async function build(prog){
     for(const h of holes){if(h[0]>cur)pieces.push([cur,h[0],0,H]);if(h[2]>0)pieces.push([h[0],h[1],0,h[2]]);pieces.push([h[0],h[1],h[3],H]);cur=h[1];
       const rec={ax,c,a0:h[0],a1:h[1],b:h[2],t:h[3],wt:t};(h[4]==='w'?windows:doors).push(Object.assign(rec,{kind:h[4]}))}
     if(cur<a1)pieces.push([cur,a1,0,H]);
-    for(const[p0,p1,y0,y1]of pieces){const L=p1-p0,hh=y1-y0,mid=(p0+p1)/2,ym=(y0+y1)/2;
+    for(const[p0,p1,Y0,Y1]of pieces){const y0=Y0===0?-.04:Y0,y1=Y1===H?H+.04:Y1;// walls reach into floor and ceiling: no light-leaking seams
+      const L=p1-p0,hh=y1-y0,mid=(p0+p1)/2,ym=(y0+y1)/2;
       const geo=ax==='x'?new THREE.BoxGeometry(L,hh,t):new THREE.BoxGeometry(t,hh,L);
       geo.translate(ax==='x'?mid:c,ym,ax==='x'?c:mid);boxUV(geo);
       const sideP=ax==='x'?roomAt(mid,c+t/2+.05):roomAt(c+t/2+.05,mid),sideN=ax==='x'?roomAt(mid,c-t/2-.05):roomAt(c-t/2-.05,mid);
       const mats=ax==='x'?[M.trim,M.trim,M.trim,M.trim,wallMat(sideP),wallMat(sideN)]:[wallMat(sideP),wallMat(sideN),M.trim,M.trim,M.trim,M.trim];
       const m=new THREE.Mesh(geo,mats);m.castShadow=m.receiveShadow=true;S.add(m);
-      if(y0<1){ax==='x'?solid(p0,c-t/2,p1,c+t/2):solid(c-t/2,p0,c+t/2,p1)}}
+      if(Y0<1){ax==='x'?solid(p0,c-t/2,p1,c+t/2):solid(c-t/2,p0,c+t/2,p1)}}
     // skirting & crown on each room side
     for(const sd of[1,-1]){const face=c+sd*t/2,r=ax==='x'?roomAt((A0+A1)/2,face+sd*.05):roomAt(face+sd*.05,(A0+A1)/2);if(!r)continue;
       const runs=[];let s=A0;for(const h of holes.filter(h=>h[2]===0)){runs.push([s,h[0]-.07]);s=h[1]+.07}runs.push([s,A1]);
@@ -558,7 +559,7 @@ async function build(prog){
 const sun=new THREE.DirectionalLight(0xffffff,3);sun.castShadow=true;
 sun.shadow.mapSize.set(TOUCH?2048:4096,TOUCH?2048:4096);const sc=sun.shadow.camera;sc.left=-11;sc.right=11;sc.top=11;sc.bottom=-11;sc.near=1;sc.far=70;
 sun.shadow.bias=-.0002;sun.shadow.normalBias=.025;sun.target.position.set(7,0,4.5);scene.add(sun,sun.target);
-const hemi=new THREE.HemisphereLight(0xdfe8ff,0x7a6450,.0);scene.add(hemi);
+
 
 const TIMES={
   morgon:{label:'Morgon',hdr:'spruit_sunrise_1k.hdr',az:62,el:13,sun:'#ffcf9c',si:4.2,sky:'#d6e1ff',ri:1.3,bg:.8,exp:1.05,lamps:.25},
@@ -574,6 +575,7 @@ function applyLamps(){const k=lampsOn==null?TIMES[timeKey].lamps:(lampsOn?1:0);
   for(const[L,i,a=0]of RIG.lampLights){L.intensity=i*Math.max(k,a);L.visible=L.intensity>0}
   M.shade.emissiveIntensity=k*1.6;M.bulb.emissiveIntensity=k*14;M.opal.emissiveIntensity=Math.max(k,.6)*2.2;
   for(const e of bulbs)e.material.emissiveIntensity=k*16;
+  LM.u.lampK.value=k;if(BAKED)for(const[L]of RIG.lampLights)L.visible=false;
   $('lamps').textContent=k>0?'Lampor på':'Lampor av';$('lamps').classList.toggle('on',k>0)}
 const bulbs=[];
 
@@ -584,8 +586,8 @@ async function setTime(key){timeKey=key;const t=TIMES[key];
   const az=t.az*Math.PI/180,el=t.el*Math.PI/180;const dir=new THREE.Vector3(Math.sin(az)*Math.cos(el),Math.sin(el),Math.cos(az)*Math.cos(el));
   sun.position.copy(sun.target.position).addScaledVector(dir,30);sun.color.set(t.sun);sun.intensity=t.el>0?t.si:0;
   for(const L of RIG.skyLights){L.color.set(t.sky);L.intensity=t.ri;L.visible=t.ri>.05&&!renderer.xr.isPresenting}if(renderer.xr.isPresenting)assignPool();sun.visible=sun.intensity>0;
-  renderer.toneMappingExposure=t.exp;
-  applyLamps();await bakeProbes();$('busy').style.display='none';dirty=3}
+  if(!BAKED)renderer.toneMappingExposure=t.exp;
+  applyLamps();if(BAKED){const d=await lmTex(key);if(d)for(const m of bakedMats){m.lightMap=d}hideLive();dropLM()}await bakeProbes();$('busy').style.display='none';dirty=3}
 
 // ---------------- light probes (one per room, two bounces) ----------------
 const cubeRT=new THREE.WebGLCubeRenderTarget(TOUCH?96:192,{type:THREE.HalfFloatType});
@@ -604,10 +606,11 @@ function updateRoomEnv(force){const r=roomAt(P.x,P.z)||ROOMS[3];if(force||r!==cu
 const gltf=new GLTFLoader();
 const modelCache={};
 function loadModel(name){return modelCache[name]||(modelCache[name]=bin('data/'+name+'.glb.txt').then(b=>new Promise(res=>gltf.parse(b,'',g=>{const ls=[];g.scene.traverse(o=>{if(o.isLight)ls.push(o);if(o.isMesh){o.castShadow=o.receiveShadow=true}});ls.forEach(l=>l.parent.remove(l));res(g.scene)},()=>res(null)))).catch(()=>null))}
-async function place(name,fit,x,y,z,ry=0){const src=await loadModel(name);if(!src)return null;const o=src.clone(true);
+let PK=0;
+async function place(name,fit,x,y,z,ry=0){const key=PK++;const src=await loadModel(name);if(!src)return null;const o=src.clone(true);
   const b=new THREE.Box3().setFromObject(o),s=new THREE.Vector3();b.getSize(s);const k=fit.h?fit.h/s.y:fit.w/Math.max(s.x,s.z);
   o.scale.setScalar(k);const b2=new THREE.Box3().setFromObject(o),c=new THREE.Vector3();b2.getCenter(c);
-  const w=grp(x,y,z,ry);w.userData.model=true;o.position.set(-c.x,-b2.min.y,-c.z);w.add(o);return w}
+  const w=grp(x,y,z,ry);w.userData.model=true;w.userData.mk=key;o.position.set(-c.x,-b2.min.y,-c.z);w.add(o);return w}
 
 // ---------------- player & input ----------------
 const P={x:5.9,z:4.3,yaw:0,pitch:-.05};
@@ -653,7 +656,7 @@ addEventListener('resize',resize);
 $('times').innerHTML=Object.entries(TIMES).map(([k,t])=>`<button data-k="${k}">${t.label}</button>`).join('');
 $('times').addEventListener('click',e=>{const k=e.target.dataset.k;if(k&&RIG){lampsOn=null;setTime(k)}});
 let busy=false;
-function toggleLamps(){if(busy)return;busy=true;const k=lampsOn==null?TIMES[timeKey].lamps>0:lampsOn;lampsOn=!k;applyLamps();renderer.shadowMap.needsUpdate=true;bakeProbes().then(()=>{dirty=2;busy=false})}
+function toggleLamps(){if(busy)return;const k=lampsOn==null?TIMES[timeKey].lamps>0:lampsOn;lampsOn=!k;applyLamps();dirty=2;if(BAKED)return;busy=true;renderer.shadowMap.needsUpdate=true;bakeProbes().then(()=>{dirty=2;busy=false})}
 function nextTime(){if(busy)return;busy=true;const ks=Object.keys(TIMES);lampsOn=null;setTime(ks[(ks.indexOf(timeKey)+1)%ks.length]).then(()=>busy=false)}
 $('lamps').onclick=toggleLamps;
 $('rooms').innerHTML=ROOMS.map(r=>`<button data-r="${r.id}">${r.name}</button>`).join('');
@@ -681,18 +684,70 @@ function mergeStatic(root){root.updateMatrixWorld(true);const B=new Map(),dead=[
   walk(root);for(const o of dead)o.parent.remove(o);
   for(const id of[...ROOMS.map(r=>r.id),'shell']){const g=new THREE.Group();g.userData.room=id;root.add(g);roomGroups[id]=g}
   for(const{room,mat,cast,list}of B.values()){const m=new THREE.Mesh(mergeGeometries(list),mat);m.castShadow=cast;m.receiveShadow=true;roomGroups[room].add(m)}
-  for(const o of models){const r=roomOf(o);roomGroups[r].attach(o)}}
+  for(const o of models){const r=roomOf(o);roomGroups[r].attach(o);o.traverse(m=>{if(m.isMesh&&m.geometry.index)m.geometry=m.geometry.toNonIndexed()})}}
 // draw the room you stand in first, then the walls, then rooms further away: walls hide what is behind them,
 // so the GPU skips shading hidden rooms (early depth test)
 const roomGroups={},NEAR={living:['kitchen','bed','hall'],kitchen:['living'],bed:['living'],hall:['living','bath'],bath:['hall']};
 function orderRooms(id){for(const k in roomGroups){roomGroups[k].renderOrder=k===id?0:k==='shell'?1:NEAR[id]?.includes(k)?2:3}}
 
 // in VR: a fixed pool of 4 window lights, fed from the windows nearest you (constant light count = no shader rebuilds)
+// ---------------- baked light maps ----------------
+// deterministic list of every opaque surface that gets a light map (same order at bake time and at run time)
+const glassy=m=>m.transparent||m.transmission>0||m.opacity<1;
+let LMT=[];
+function lmTargets(){const out=[];for(const id of[...ROOMS.map(r=>r.id),'shell'])for(const m of roomGroups[id].children)if(m.isMesh)out.push(m);
+  const ms=[];S.traverse(o=>{if(o.userData.model)ms.push(o)});ms.sort((a,b)=>a.userData.mk-b.userData.mk);
+  for(const g of ms)g.traverse(o=>{if(o.isMesh&&!Array.isArray(o.material)&&!glassy(o.material))out.push(o)});return out}
+function exportLM(){const T=LMT;let n=0;for(const m of T)n+=m.geometry.attributes.position.count;
+  const pos=new Float32Array(n*3),nor=new Float32Array(n*3),tm=new Int32Array(n/3),mats=[],mi=new Map(),v=new THREE.Vector3(),nm=new THREE.Matrix3(),c=cv(16);const cx=c.getContext('2d',{willReadFrequently:true});
+  const lin=x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4;
+  const avgMap=t=>{try{const im=t&&t.image;if(!im||!(im.width||im.videoWidth))return[1,1,1];cx.clearRect(0,0,16,16);cx.drawImage(im,0,0,16,16);const d=cx.getImageData(0,0,16,16).data;let r=0,g=0,b=0;for(let i=0;i<d.length;i+=4){r+=lin(d[i]/255);g+=lin(d[i+1]/255);b+=lin(d[i+2]/255)}const k=d.length/4;return[r/k,g/k,b/k]}catch(e){return[.5,.5,.5]}};
+  const matId=m=>{if(mi.has(m))return mi.get(m);const a=avgMap(m.map),col=m.color||new THREE.Color(1,1,1);const id=mats.length;mi.set(m,id);
+    mats.push({alb:[col.r*a[0],col.g*a[1],col.b*a[2]],metal:m.metalness||0,ds:m.side===THREE.DoubleSide?1:0,tr:m===M.shade?.4:0,name:m.name||''});return id};
+  let o=0,t=0;for(const m of T){m.updateMatrixWorld(true);const mw=m.matrixWorld;nm.getNormalMatrix(mw);const g=m.geometry,P=g.attributes.position,N=g.attributes.normal,id=matId(m.material);
+    for(let i=0;i<P.count;i++){v.fromBufferAttribute(P,i).applyMatrix4(mw);pos.set([v.x,v.y,v.z],o*3);v.fromBufferAttribute(N,i).applyMatrix3(nm).normalize();nor.set([v.x,v.y,v.z],o*3);o++}
+    for(let i=0;i<P.count/3;i++)tm[t++]=id}
+  const lights=RIG.lampLights.map(([L,i,a=0])=>{const p=L.getWorldPosition(new THREE.Vector3());const r={type:L.type,pos:p.toArray(),I:i,a,col:L.color.toArray()};
+    if(L.isSpotLight){r.dir=L.target.position.clone().sub(p).normalize().toArray();r.angle=L.angle;r.pen=L.penumbra}
+    if(L.isRectAreaLight){r.w=L.width;r.h=L.height;r.dir=new THREE.Vector3(0,0,-1).applyQuaternion(L.quaternion).toArray();r.right=new THREE.Vector3(1,0,0).applyQuaternion(L.quaternion).toArray();r.up=new THREE.Vector3(0,1,0).applyQuaternion(L.quaternion).toArray()}return r});
+  const b64=a=>{const u=new Uint8Array(a.buffer);let s='';for(let i=0;i<u.length;i+=32768)s+=String.fromCharCode.apply(null,u.subarray(i,i+32768));return btoa(s)};
+  return{pos:b64(pos),nor:b64(nor),tm:b64(tm),mats,lights,times:TIMES,counts:T.map(m=>m.geometry.attributes.position.count)}}
+
+// baked mode: every surface reads its light from the light map; live lights are switched off.
+// Light maps store irradiance, log-encoded in JPEG: E = exp2(v*17-10) - 2^-10.
+let BAKED=false,BEXP=2.4,LMETA=null,curExp=null;const bakedMats=new Set();
+// eye adaptation: exposure follows how bright the room you stand in is (measured at bake time)
+function targetExposure(){const t=TIMES[timeKey];if(!BAKED||!LMETA)return t.exp*(BAKED?BEXP:1);const r=(curRoom||ROOMS[3]).id,k=LM.u.lampK.value;
+  const L=(LMETA[timeKey]?.[r]??.2)+k*(LMETA.lamps?.[r]??0),f=Math.min(4,Math.max(.45,Math.pow(.22/Math.max(L,1e-3),.7)));return t.exp*BEXP*f}
+const LM={uv:false,tex:{},u:{lampMap:{value:null},lampK:{value:0},gain:{value:1}}};
+const lmLoader=new THREE.TextureLoader();
+function lmTex(k){return LM.tex[k]||(LM.tex[k]=new Promise(r=>lmLoader.load('data/lm_'+k+'.jpg',t=>{t.channel=1;t.colorSpace=THREE.NoColorSpace;t.anisotropy=ANI;t.minFilter=THREE.LinearMipmapLinearFilter;r(t)},undefined,()=>{delete LM.tex[k];r(null)})))}
+async function loadLMuv(){if(LM.uv)return true;try{if(!LMETA)LMETA=await fetch('data/lm_meta.json').then(r=>r.json()).catch(()=>null);const q=new Uint16Array(await bin('data/lm_uv.bin.txt'));let o=0;
+    for(const m of LMT){const n=m.geometry.attributes.position.count,a=new Float32Array(n*2);for(let i=0;i<n*2;i++)a[i]=q[o++]/65535;m.geometry.setAttribute('uv1',new THREE.BufferAttribute(a,2))}
+    if(o!==q.length)console.warn('light-map uv count mismatch',o,q.length);LM.uv=true;return true}catch(e){console.error(e);return false}}
+const LMCHUNK=THREE.ShaderChunk.lights_fragment_maps.replace('vec3 lightMapIrradiance = lightMapTexel.rgb * lightMapIntensity;','vec3 lightMapIrradiance = ( lmDec( lightMapTexel.rgb ) + lampK * lmDec( texture2D( lampMap, vLightMapUv ).rgb ) ) * lmGain;')
+  .replace('iblIrradiance += getIBLIrradiance( geometryNormal );','');
+function patchBaked(m){m.userData.live={obc:m.onBeforeCompile,key:m.customProgramCacheKey};
+  m.onBeforeCompile=sh=>{sh.uniforms.lampMap=LM.u.lampMap;sh.uniforms.lampK=LM.u.lampK;sh.uniforms.lmGain=LM.u.gain;
+    sh.fragmentShader=sh.fragmentShader.replace('void main() {','uniform sampler2D lampMap;uniform float lampK;uniform float lmGain;\nvec3 lmDec(vec3 v){return max(exp2(v*17.0-10.0)-exp2(-10.0),0.0);}\nvoid main() {').replace('#include <lights_fragment_maps>',LMCHUNK)};
+  m.customProgramCacheKey=()=>'baked-lm';m.needsUpdate=true}
+// keep only the current time of day and the lamp map in GPU memory (each map is 4096 x 4096)
+function dropLM(){for(const k of Object.keys(LM.tex))if(k!==timeKey&&k!=='lamps'){const p=LM.tex[k];delete LM.tex[k];p.then(t=>t&&t.dispose())}}
+function hideLive(){sun.visible=false;for(const L of RIG.skyLights)L.visible=false;for(const[L]of RIG.lampLights)L.visible=false;for(const L of pool)L.visible=false}
+async function setBaked(on){if(on===BAKED)return true;$('busy').style.display='block';await tick();
+  if(on){if(!await loadLMuv()){$('busy').style.display='none';return false}const[d,l]=await Promise.all([lmTex(timeKey),lmTex('lamps')]);if(!d||!l){$('busy').style.display='none';return false}
+    for(const m of LMT){const mat=m.material;if(!mat.isMeshStandardMaterial||bakedMats.has(mat))continue;bakedMats.add(mat);patchBaked(mat);mat.lightMap=d}
+    LM.u.lampMap.value=l;BAKED=true;hideLive();curExp=null;if(gtao)gtao.blendIntensity=.35}
+  else{for(const m of bakedMats){m.lightMap=null;m.onBeforeCompile=m.userData.live.obc;m.customProgramCacheKey=m.userData.live.key;m.needsUpdate=true}bakedMats.clear();BAKED=false;renderer.toneMappingExposure=TIMES[timeKey].exp;if(gtao)gtao.blendIntensity=.85;
+    sun.visible=sun.intensity>0;for(const L of RIG.skyLights)L.visible=L.intensity>.05&&!renderer.xr.isPresenting;if(renderer.xr.isPresenting)vrPool(true);applyLamps();renderer.shadowMap.needsUpdate=true}
+  $('bk').classList.toggle('on',BAKED);await bakeProbes();$('busy').style.display='none';dirty=3;return true}
+$('bk').onclick=()=>{if(!busy){busy=true;setBaked(!BAKED).then(()=>busy=false)}};
+
 const pool=[];
 function assignPool(){if(!pool.length)return;const r=(curRoom||ROOMS[3]).id,near={living:['living','kitchen'],kitchen:['kitchen','living'],bed:['bed','living'],hall:['hall','living'],bath:['bath','kitchen']}[r];
   const c=RIG.skyLights.filter(L=>near.includes(L.userData.room)).sort((a,b)=>(near.indexOf(a.userData.room)-near.indexOf(b.userData.room))||(a.position.distanceToSquared(_v)-b.position.distanceToSquared(_v))).slice(0,pool.length);
   pool.forEach((L,i)=>{const w=c[i];if(w&&w.intensity>.05){L.position.copy(w.position);L.quaternion.copy(w.quaternion);L.width=w.width;L.height=w.height;L.color.copy(w.color);L.intensity=w.intensity}else L.intensity=0})}
-function vrPool(on){if(on){if(!pool.length)for(let i=0;i<4;i++){const L=new THREE.RectAreaLight(0xffffff,0,1,1);scene.add(L);pool.push(L)}
+function vrPool(on){if(on&&BAKED)return;if(on){if(!pool.length)for(let i=0;i<4;i++){const L=new THREE.RectAreaLight(0xffffff,0,1,1);scene.add(L);pool.push(L)}
     for(const L of RIG.skyLights)L.visible=false;pool.forEach(L=>L.visible=true);headPose();assignPool()}
   else{pool.forEach(L=>L.visible=false);for(const L of RIG.skyLights)L.visible=L.intensity>.05}}
 const glassSwap=[];
@@ -718,9 +773,10 @@ function makeVRHint(){const c=cv(1024,300),g=c.getContext('2d');g.fillStyle='rgb
   g.fillStyle='#f3eee6';g.font='600 46px Inter,system-ui,sans-serif';g.fillText('Välkommen in',50,85);g.font='34px Inter,system-ui,sans-serif';
   ['Vänster spak: gå  ·  vänster avtryckare: spring','Höger spak: vrid  ·  X: nästa rum','A: tid på dygnet  ·  B: lampor på/av'].forEach((t,i)=>g.fillText(t,50,150+i*52));
   const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;const m=new THREE.Mesh(new THREE.PlaneGeometry(1.0,.293),new THREE.MeshBasicMaterial({map:t,transparent:true,toneMapped:false}));m.position.set(0,1.35,-1.1);return m}
-renderer.xr.addEventListener('sessionstart',()=>{vrGlass(true);const ses=renderer.xr.getSession();try{const fr=ses.supportedFrameRates;if(fr&&ses.updateTargetFrameRate){const t=[...fr].includes(72)?72:Math.min(...fr);ses.updateTargetFrameRate(t).catch(()=>{})}}catch(e){}rig.position.set(P.x,0,P.z);rig.rotation.set(0,P.yaw,0);camera.position.set(0,0,0);camera.rotation.set(0,0,0);
+let vrWasBaked=false;
+renderer.xr.addEventListener('sessionstart',()=>{vrGlass(true);vrWasBaked=BAKED;setBaked(true);const ses=renderer.xr.getSession();try{const fr=ses.supportedFrameRates;if(fr&&ses.updateTargetFrameRate){const t=[...fr].includes(72)?72:Math.min(...fr);ses.updateTargetFrameRate(t).catch(()=>{})}}catch(e){}rig.position.set(P.x,0,P.z);rig.rotation.set(0,P.yaw,0);camera.position.set(0,0,0);camera.rotation.set(0,0,0);
   vrHint=makeVRHint();rig.add(vrHint);rig.updateMatrixWorld(true);camera.updateMatrixWorld(true);vrPool(true);setTimeout(()=>{if(vrHint){rig.remove(vrHint);vrHint=null}},14000)});
-renderer.xr.addEventListener('sessionend',()=>{vrGlass(false);vrPool(false);if(vrHint){rig.remove(vrHint);vrHint=null}P.yaw=rig.rotation.y;P.pitch=0;resize();dirty=3});
+renderer.xr.addEventListener('sessionend',()=>{vrGlass(false);vrPool(false);setBaked(vrWasBaked);if(vrHint){rig.remove(vrHint);vrHint=null}P.yaw=rig.rotation.y;P.pitch=0;resize();dirty=3});
 const vrMsg=t=>{const m=$('vrmsg');m.hidden=false;m.textContent=t};
 $('vr').onclick=async()=>{try{
     if(!navigator.xr)throw Error('nox');
@@ -731,6 +787,7 @@ $('vr').onclick=async()=>{try{
 // ---------------- boot ----------------
 let last=performance.now(),bob=0;
 function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;
+  if(BAKED){const tE=targetExposure();if(curExp==null)curExp=tE;const d=tE-curExp;if(Math.abs(d)>.002){curExp+=d*Math.min(1,dt*1.3);dirty=Math.max(dirty,1)}renderer.toneMappingExposure=curExp}
   if(renderer.xr.isPresenting){xrStep(dt);renderer.render(scene,camera);return}
   let f=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0)-jv.y,s=(keys.KeyD?1:0)-(keys.KeyA?1:0)+jv.x;
   if(keys.ArrowLeft){P.yaw+=dt*1.6;dirty=1}if(keys.ArrowRight){P.yaw-=dt*1.6;dirty=1}
@@ -761,13 +818,13 @@ function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;
   for(const z of[.48,3.02]){const L=new THREE.PointLight(0xffc47e,0,0,2);L.position.set(.4,.9,z);scene.add(L);RIG.lampLights.push([L,2.2])}
   // emissive bulbs inside models
   S.traverse(o=>{if(o.isMesh&&o.material&&o.material.emissive&&o.material.emissiveIntensity>0&&!Object.values(M).includes(o.material)){o.material=o.material.clone();bulbs.push(o)}});
-  mergeStatic(S);
+  mergeStatic(S);LMT=lmTargets();window.__exportLM=exportLM;
   setLoad(.92,'Beräknar ljus …');
   scene.updateMatrixWorld(true);
   setupComposer();resize();
   await setTime(timeKey);
   setLoad(1);$('load').classList.add('done');
-  window.__api={P,setTime,look,mark:()=>dirty=2,cam:camera,rig,renderer,scene,xr:()=>renderer.xr.isPresenting};window.__info=()=>{renderer.info.autoReset=false;renderer.info.reset();renderer.render(scene,camera);const i=renderer.info.render;let m=0,l=0;scene.traverse(o=>{if(o.isMesh)m++;if(o.isLight&&o.visible)l++});renderer.info.autoReset=true;return{calls:i.calls,tris:i.triangles,meshes:m,lights:l,programs:renderer.info.programs.length}};renderer.setAnimationLoop(frame);window.__ready=performance.now()-t0;
+  window.__api={P,setTime,setBaked,LM,bexp:v=>{BEXP=v;curExp=null},look,mark:()=>dirty=2,cam:camera,rig,renderer,scene,xr:()=>renderer.xr.isPresenting};window.__info=()=>{renderer.info.autoReset=false;renderer.info.reset();renderer.render(scene,camera);const i=renderer.info.render;let m=0,l=0;scene.traverse(o=>{if(o.isMesh)m++;if(o.isLight&&o.visible)l++});renderer.info.autoReset=true;return{calls:i.calls,tris:i.triangles,meshes:m,lights:l,programs:renderer.info.programs.length}};renderer.setAnimationLoop(frame);window.__ready=performance.now()-t0;
 }catch(err){$('lt').textContent='Något gick fel: '+err.message;console.error(err);window.__err=String(err.stack||err)}})();
 </script>
 </body>
