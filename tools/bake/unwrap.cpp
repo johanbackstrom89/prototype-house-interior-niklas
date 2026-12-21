@@ -19,7 +19,7 @@ struct Chart{vector<int> tris;V3 n,u,v;double minu,minv,w,h;int px,py,pw,ph;};
 static vector<float> readf(const char*f){FILE*fp=fopen(f,"rb");fseek(fp,0,SEEK_END);long n=ftell(fp);fseek(fp,0,SEEK_SET);vector<float>v(n/4);if(fread(v.data(),4,v.size(),fp)){};fclose(fp);return v;}
 
 int main(int argc,char**argv){
-  const int W=atoi(argv[1]),H=atoi(argv[2]);const int PAD=3;
+  const int W=atoi(argv[1]),H=atoi(argv[2]);const int PAD=3;const double MINT=4;// thin faces get at least MINT texels across
   auto P=readf("in/pos.bin");vector<int> counts;FILE*fc=fopen("in/counts.txt","r");int c;while(fscanf(fc,"%d",&c)==1)counts.push_back(c);fclose(fc);
   size_t NT=P.size()/9;auto pt=[&](size_t t,int k){const float*p=&P[(t*3+k)*3];return V3{p[0],p[1],p[2]};};
   vector<Chart> charts;vector<int> chartOf(NT,-1);
@@ -58,7 +58,7 @@ int main(int argc,char**argv){
   // skyline bottom-left packer with 90 degree rotation
   vector<char> rot(charts.size(),0);
   auto pack=[&](double tpu,bool commit)->bool{vector<int> idx(charts.size());for(size_t i=0;i<idx.size();i++)idx[i]=i;
-    vector<int> pw(charts.size()),ph(charts.size());for(size_t i=0;i<charts.size();i++){pw[i]=max(1,(int)ceil(charts[i].w*tpu))+2*PAD;ph[i]=max(1,(int)ceil(charts[i].h*tpu))+2*PAD;}
+    vector<int> pw(charts.size()),ph(charts.size());for(size_t i=0;i<charts.size();i++){pw[i]=(int)ceil(max(MINT,charts[i].w*tpu))+2*PAD;ph[i]=(int)ceil(max(MINT,charts[i].h*tpu))+2*PAD;}
     sort(idx.begin(),idx.end(),[&](int a,int b){int ma=max(pw[a],ph[a]),mb=max(pw[b],ph[b]);return ma!=mb?ma>mb:min(pw[a],ph[a])>min(pw[b],ph[b]);});
     struct Seg{int x,y,w;};vector<Seg> sky{{4,0,W-4}};
     for(int i:idx){int bestY=1<<30,bestX=0,bestS=-1,bw=0,bh=0;char br=0;
@@ -79,7 +79,7 @@ int main(int argc,char**argv){
   fprintf(stderr,"charts %zu, texels per meter %.1f (texel %.1f mm)\n",charts.size(),tpu,1000/tpu);
   {vector<uint8_t> occ((size_t)W*H,0);long ov=0,oob=0;for(auto&ch:charts){for(int y=ch.py;y<ch.py+ch.ph;y++)for(int x=ch.px;x<ch.px+ch.pw;x++){if(x<0||y<0||x>=W||y>=H){oob++;continue;}if(occ[(size_t)y*W+x])ov++;occ[(size_t)y*W+x]=1;}}fprintf(stderr,"overlap px %ld, out of bounds px %ld\n",ov,oob);}
   vector<float> uv(NT*6);
-  for(auto&ch:charts)for(int t:ch.tris)for(int k=0;k<3;k++){V3 p=pt(t,k);double lu=(dot(p,ch.u)-ch.minu)*tpu,lv=(dot(p,ch.v)-ch.minv)*tpu;size_t ci=&ch-&charts[0];if(rot[ci]){double tt=lu;lu=lv;lv=tt;}uv[(t*3+k)*2]=ch.px+PAD+lu;uv[(t*3+k)*2+1]=ch.py+PAD+lv;}
+  for(auto&ch:charts)for(int t:ch.tris)for(int k=0;k<3;k++){V3 p=pt(t,k);double su=ch.w>1e-9?max(tpu,MINT/ch.w):0,sv=ch.h>1e-9?max(tpu,MINT/ch.h):0;double lu=(dot(p,ch.u)-ch.minu)*su,lv=(dot(p,ch.v)-ch.minv)*sv;size_t ci=&ch-&charts[0];if(rot[ci]){double tt=lu;lu=lv;lv=tt;}uv[(t*3+k)*2]=ch.px+PAD+lu;uv[(t*3+k)*2+1]=ch.py+PAD+lv;}
   for(size_t t=0;t<NT;t++)if(cull[t])for(int k=0;k<3;k++){uv[(t*3+k)*2]=1.5f;uv[(t*3+k)*2+1]=1.5f;}
   FILE*fq=fopen("out/cull.bin","wb");fwrite(cull.data(),1,NT,fq);fclose(fq);
   FILE*fo=fopen("out/uv.bin","wb");fwrite(uv.data(),4,uv.size(),fo);fclose(fo);
